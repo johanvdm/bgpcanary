@@ -321,18 +321,23 @@
       this.rows = 0;
       const place = k => {
         const n = this.shown.get(k);
-        if (!n.children.length) { n.row = this.rows++; return; }
+        if (!n.children.length) { n.row = n.r0 = n.r1 = this.rows++; return; }
         n.children.forEach(place);
+        n.r0 = this.shown.get(n.children[0]).r0; n.r1 = this.shown.get(n.children[n.children.length - 1]).r1;   // its rows
         n.row = (this.shown.get(n.children[0]).row + this.shown.get(n.children[n.children.length - 1]).row) / 2;
       };
       this.roots.forEach(place);
     }
 
     // ---- drawing ---------------------------------------------------------------------
+    // `full` is the whole tree's height at this row spacing; `band` is the height of the pane it's drawn in. On the
+    // page the pane can be shorter (bandH): the tree then scrolls inside it by scrollY (see initTree's zoom).
     size(W) {
-      const rowH = this.rowH || 20;   // "Fit to screen" packs rows tighter
+      const rowH = this.rowH || 20;   // "Fit to screen" packs rows tighter, zooming in spreads them
       const extra = (this.chips(W).lines - 1) * 20;
-      return { W, H: 86 + extra + Math.max(this.rows, 3) * rowH + 24 + 70, rowH, extra };
+      const pad = Math.max(0, 10 - rowH / 2);   // rows packed tighter than a name is high: room for the first and last names
+      const full = Math.max(this.rows, 3) * rowH + 2 * pad, band = this.bandH || full;
+      return { W, H: 86 + extra + band + 24 + 70, rowH, extra, band, full, pad };
     }
     // header chips (one per prefix), wrapped onto more lines when they don't fit across
     chips(W) {
@@ -380,7 +385,7 @@
     when(t) { const c = inCut(this.D, t); return c ? `✂ ${durText(c.skipped)} skipped` : fmt(this.real(t)); }
     draw(ctx, W, opts = {}) {
       const th = theme();
-      const { H, rowH, extra } = this.size(W);
+      const { H, rowH, extra, band, full, pad } = this.size(W);
       const counts = this.countsFor(this.cur, this.dchains);
       const total = Math.max(this.total0, 1);
       const vis = this.visible();
@@ -433,7 +438,20 @@
       // tree geometry
       const top = 86 + extra, labelW = 240, left = 24;
       const colW = (W - left - labelW) / Math.max(this.depth, 1);
-      const pos = k => { const n = this.shown.get(k); return [left + n.level * colW, top + n.row * rowH + rowH / 2]; };
+      const sy = Math.max(0, Math.min(this.scrollY || 0, full - band));
+      const rowY = r => top + pad + r * rowH + rowH / 2 - sy;
+      const pos = k => {
+        const n = this.shown.get(k);
+        let y = rowY(n.row);
+        if (full > band + 1 && n.children.length) {
+          // scrolled: a branch stays in the pane for as long as any of its rows are, so it's clear whose they are
+          const lo = Math.max(rowY(n.r0), top + 16), hi = Math.min(rowY(n.r1), top + band - 16);
+          if (lo <= hi) y = Math.min(Math.max(y, lo), hi);
+        }
+        return [left + n.level * colW, y];
+      };
+      // what lies wholly above or below the tree's pane isn't drawn
+      const off = (y0, y1) => (y0 < top - 30 && y1 < top - 30) || (y0 > top + band + 30 && y1 > top + band + 30);
       // column headings, so it's clear which layer is which (e.g. vs bgp.tools' upstream list)
       const COLS = this.xnames.length
         ? ["You", "Upstreams · exchanges", "Their transits & peers · exchange", "Next hop out · your peers", "Further out", "Further out", "Further out"]
@@ -442,6 +460,8 @@
       for (let l = 0; l <= this.depth; l++) ctx.fillText(COLS[l].toUpperCase(), left + l * colW - (l ? 4 : 0), 68 + extra);
       ctx.strokeStyle = th.border; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(16, 77 + extra); ctx.lineTo(W - 16, 77 + extra); ctx.stroke();
+      ctx.save();   // the tree stays inside its pane
+      ctx.beginPath(); ctx.rect(0, 78 + extra, W, top + band + 4 - (78 + extra)); ctx.clip();
       this.reach = this._reachNow();
       // a network that dropped out on one branch and gained the same on another branch moved; it isn't lost
       const byAsn = new Map();
@@ -499,6 +519,7 @@
         if (this.pp && (counts.get(k) || 0) > 0) {
           // one strand per prefix, side by side; a dashed strand = that prefix is missing on this branch
           const [x0, y0] = pos(n.parent), [x1, y1] = pos(k), mx = (x0 + x1) / 2;
+          if (off(y0, y1)) continue;
           for (let p = 0; p < this.np; p++) {
             const c = pc(k, p), o = (p - (this.np - 1) / 2) * 3;
             ctx.strokeStyle = PCOL[p % PCOL.length];
@@ -511,6 +532,7 @@
           continue;
         }
         const [x0, y0] = pos(n.parent), [x1, y1] = pos(k);
+        if (off(y0, y1)) continue;
         const [st, col] = stateOf(k);
         const c = counts.get(k) || 0, b = this.base.get(k) || 0;
         const sty = STYLE[st];
@@ -524,8 +546,10 @@
       }
       ctx.setLineDash([]); ctx.globalAlpha = 1;
       this.hit = [];
+      const labels = [];
       for (const [k, n] of this.shown) {
         const [x, y] = pos(k);
+        if (off(y, y)) continue;
         let [st, col] = stateOf(k);
         const c = counts.get(k) || 0, b = this.base.get(k) || 0;
         if (this.pp && c > 0) [st, col] = partial(k) ? ["partial", th.warn] : ["live", th.accent];
@@ -544,35 +568,61 @@
           const nm = (this.D.names[n.asn] || "").split(/[ ,]/)[0];
           label = `AS${n.asn}${n.level === 0 && n.asn === this.D.asn ? " (you)" : nm ? " " + nm.slice(0, 14) : ""}`;
         }
-        ctx.font = (n.level <= 1 || n.xg ? "600 " : "") + "12px system-ui, sans-serif";
-        ctx.fillStyle = st === "idle" || st === "lost" || soft(st) ? th.muted : th.text;
-        const lxp = x + r + 5;
-        ctx.fillText(label, lxp, y - (n.children.length ? 7 : 0));
-        const lw = ctx.measureText(label).width;
-        ctx.font = "11px system-ui, sans-serif";
+        const segs = [];   // what follows the name, as [text, colour] pieces
         if (this.pp && c > 0 && n.level > 0) {
           // per-prefix counts in each prefix's color, e.g. "120 · 0"
-          let cx = n.children.length ? lxp : lxp + lw + 6;
-          const cy = n.children.length ? y + 7 : y;
           for (let p = 0; p < this.np; p++) {
-            const v = pc(k, p), s = `${v}`;
-            ctx.fillStyle = v ? PCOL[p % PCOL.length] : th.crit;
-            ctx.fillText(s, cx, cy); cx += ctx.measureText(s).width;
-            if (p < this.np - 1) { ctx.fillStyle = th.muted; ctx.fillText(" · ", cx, cy); cx += ctx.measureText(" · ").width; }
+            const v = pc(k, p);
+            segs.push([`${v}`, v ? PCOL[p % PCOL.length] : th.crit]);
+            if (p < this.np - 1) segs.push([" · ", th.muted]);
           }
           this.hit.push({ x, y, r: Math.max(r, 6), k, n, c, b, per: [...Array(this.np).keys()].map(p => pc(k, p)) });
-          continue;
+        } else {
+          const pin = (this.pinned && this.pinned.get(k)) || {}, mv = this.moved.get(k);
+          const cnt = n.level === 0 || n.folded ? "" : st === "never" ? `not carrying you${pin.of ? " via AS" + pin.of : ""}`
+            : st === "direct" || st === "elsewhere" ? this.reachText(n.asn, st)
+            : st === "moved" ? `moved to via AS${mv.to}`
+            : st === "gone" ? "no longer peered" : st === "lost" ? `0 (was ${b})` : st === "degraded" ? `${c} of ${b}` :
+            st === "new" ? (mv ? `${c} (moved from via AS${mv.from})` : `${c} (new)`) : `${c}`;
+          if (cnt) segs.push([cnt, st === "lost" || st === "never" ? th.crit : st === "degraded" ? th.warn : st === "new" ? th.ok : th.muted]);
+          this.hit.push({ x, y, r: Math.max(r, 6), k, n, c, b });
         }
-        ctx.fillStyle = st === "lost" || st === "never" ? th.crit : st === "degraded" ? th.warn : st === "new" ? th.ok : th.muted;
-        const pin = (this.pinned && this.pinned.get(k)) || {}, mv = this.moved.get(k);
-        const cnt = n.level === 0 || n.folded ? "" : st === "never" ? `not carrying you${pin.of ? " via AS" + pin.of : ""}`
-          : st === "direct" || st === "elsewhere" ? this.reachText(n.asn, st)
-          : st === "moved" ? `moved to via AS${mv.to}`
-          : st === "gone" ? "no longer peered" : st === "lost" ? `0 (was ${b})` : st === "degraded" ? `${c} of ${b}` :
-          st === "new" ? (mv ? `${c} (moved from via AS${mv.from})` : `${c} (new)`) : `${c}`;
-        if (cnt) ctx.fillText(cnt, n.children.length ? lxp : lxp + lw + 6, n.children.length ? y + 7 : y);
-        this.hit.push({ x, y, r: Math.max(r, 6), k, n, c, b });
+        // which names stay when there isn't room for all (declutter): you and your upstreams, then what changed,
+        // then the branches carrying the most
+        const changed = st === "lost" || st === "degraded" || st === "partial" || st === "new";
+        labels.push({ x: x + r + 5, y, two: n.children.length > 0, label, segs,
+                      font: (n.level <= 1 || n.xg ? "600 " : "") + "12px system-ui, sans-serif",
+                      col: st === "idle" || st === "lost" || soft(st) ? th.muted : th.text,
+                      pri: (n.level === 0 ? 4e9 : n.level === 1 ? 2e9 : 0) + (changed ? 1e9 : 0) + Math.max(c, b) + (st === "never" ? 0.5 : 0) });
       }
+      // The names. A branch with children has its name above its line and its count below; a leaf has both on its
+      // line. On the page (opts.declutter) a name that would sit on one already placed moves onto one line, or is
+      // left out: its node is still there to point at, and zooming in makes room for it.
+      const placed = [];
+      const clear = bx => !placed.some(p => bx[0] < p[2] && bx[2] > p[0] && bx[1] < p[3] && bx[3] > p[1]);
+      if (opts.declutter) labels.sort((a, b) => b.pri - a.pri);
+      this.hiddenLabels = 0;
+      for (const l of labels) {
+        ctx.font = l.font; const lw = ctx.measureText(l.label).width;
+        ctx.font = "11px system-ui, sans-serif"; const cw = l.segs.reduce((w, sg) => w + ctx.measureText(sg[0]).width, 0);
+        const line = dy => ({ ny: l.y + dy, cx: l.x + lw + 6, cy: l.y + dy, box: [l.x, l.y + dy - 6.5, l.x + lw + (cw ? 6 + cw : 0), l.y + dy + 6.5] });
+        const ways = !l.two ? [line(0)]
+          : [{ ny: l.y - 7, cx: l.x, cy: l.y + 7, box: [l.x, l.y - 13.5, l.x + Math.max(lw, cw), l.y + (cw ? 13.5 : -0.5)] }, line(-7)];
+        const way = opts.declutter ? ways.find(w => clear(w.box)) : ways[0];
+        if (!way) { this.hiddenLabels++; continue; }
+        placed.push(way.box);
+        ctx.font = l.font; ctx.fillStyle = l.col; ctx.fillText(l.label, l.x, way.ny);
+        ctx.font = "11px system-ui, sans-serif";
+        let cx = way.cx;
+        for (const [t, colr] of l.segs) { ctx.fillStyle = colr; ctx.fillText(t, cx, way.cy); cx += ctx.measureText(t).width; }
+      }
+      if (full > band + 1) {   // more tree than the pane shows: where in it this is
+        const bh = Math.max(24, band * band / full);
+        ctx.fillStyle = th.border; ctx.fillRect(W - 9, top, 4, band);
+        ctx.fillStyle = th.muted; ctx.fillRect(W - 9, top + (band - bh) * sy / (full - band), 4, bh);
+      }
+      ctx.restore();
+      this.band = { top, h: band, full, rowH, sy, pad };
       // timeline strip with event shading and visibility
       const ty = H - 70, th2 = 44, tx0 = 16, tx1 = W - 16, span = this.D.end - this.D.start;
       const X = t => tx0 + (t - this.D.start) / span * (tx1 - tx0);
@@ -721,11 +771,18 @@
     };
     const setRangeInputs = (a, b) => { q("gif-from").value = toInput(a); q("gif-to").value = toInput(b); };
 
-    // Size: draw on a wider logical canvas and show it scaled down by k, so the whole tree fits
+    // Size: "Fit to screen" gives the tree a pane as high as the window has room for; the other two draw all of it
+    // at full row spacing ("Compact" on a wider logical canvas, shown scaled down by k).
+    // Zoom: the row spacing. Zoomed all the way out the whole tree is in the pane, with the names that have no room
+    // left out (draw's declutter); zooming in spreads the rows, and the tree then scrolls inside the pane.
+    const view = { rowH: null, y: 0 };   // rowH null: the whole tree in view
+    const MAX_ROW = 44;
+    let baseRow = 20;                    // the row spacing at which the whole tree is in view
     const sizeSel = q("size");
     if (sizeSel) {
       try { sizeSel.value = localStorage.getItem("bgpcanary.treeSize") || "fit"; } catch (e) { }
-      sizeSel.onchange = () => { try { localStorage.setItem("bgpcanary.treeSize", sizeSel.value); } catch (e) { } render(); };
+      sizeSel.onchange = () => { try { localStorage.setItem("bgpcanary.treeSize", sizeSel.value); } catch (e) { }
+                                 view.rowH = null; view.y = 0; render(); };
     }
     // Upstream neighbours: only the ones RIS sees carrying you nowhere (the default), all of them, or none
     const nbrsSel = q("nbrs");
@@ -741,22 +798,32 @@
       const W = wrap.clientWidth;
       if (!W) return;
       const mode = sizeSel ? sizeSel.value : "full";
-      const avail = window.innerHeight - 140;
-      rp.rowH = 20;
-      k = mode === "full" ? 1 : mode === "compact" ? 0.75 : Math.min(1, avail / rp.size(W).H);   // height doesn't depend on width
-      if (mode === "fit" && k < 0.6) {
-        // too tall to fit by scaling alone without unreadable text: pack the rows tighter, keep the text >= 60%
-        const fixed = rp.size(W).H - rp.rows * 20;
-        rp.rowH = Math.max(12, (avail / 0.6 - fixed) / Math.max(rp.rows, 3));
-        k = Math.max(0.6, Math.min(1, avail / rp.size(W).H));
-      }
-      const LW = W / k, { H } = rp.size(LW);
+      k = mode === "compact" ? 0.75 : 1;
+      const LW = W / k, rows = Math.max(rp.rows, 3);
+      rp.rowH = 20; rp.bandH = null;
+      const natural = rows * 20, fixed = rp.size(LW).H - natural;   // (fixed: the header above and the timeline below)
+      const band = mode === "fit" ? Math.min(natural, Math.max(220, (window.innerHeight - 140) / k - fixed)) : natural;
+      baseRow = band < natural ? (band - 20) / (rows - 1) : 20;   // (rows under 20 px get padding above and below: size())
+      const maxRow = Math.max(MAX_ROW, baseRow);
+      rp.rowH = Math.min(Math.max(view.rowH || baseRow, baseRow), maxRow);
+      rp.bandH = band;
+      const { H, full } = rp.size(LW);
+      view.y = rp.scrollY = Math.max(0, Math.min(view.y, full - band));
       // browsers draw nothing on a canvas over ~32k px a side or ~16M px in all (Safari): use a lower resolution instead
       const dpr = Math.min(window.devicePixelRatio || 1, 32000 / H, 32000 / LW, Math.sqrt(16e6 / (LW * H)));
       canvas.width = Math.round(LW * dpr); canvas.height = Math.round(H * dpr);
       canvas.style.width = W + "px"; canvas.style.height = Math.round(H * k) + "px";
       const ctx = canvas.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      rp.draw(ctx, LW);
+      rp.draw(ctx, LW, { declutter: true });
+      const zoomed = rp.rowH > baseRow * 1.001, scrolls = full > band + 1;
+      canvas.style.touchAction = scrolls ? "none" : "";   // (a finger moves the tree when it scrolls, else the page)
+      if (q("zoom-in")) {
+        q("zoom-in").disabled = rp.rowH >= maxRow - 0.01;
+        q("zoom-out").disabled = q("zoom-fit").disabled = !zoomed;
+        q("zoom-note").textContent = rp.hiddenLabels
+          ? `${rp.hiddenLabels} name${rp.hiddenLabels === 1 ? "" : "s"} left out to keep the rest readable. Zoom in to see ${rp.hiddenLabels === 1 ? "it" : "them"}, or point at a node.`
+          : scrolls ? "Scroll or drag the tree to move around it." : "";
+      }
       // slider labels: selected moment, and the window's start/end under the track
       const ro = q("slider-time");
       if (ro) ro.textContent = `${rp.when(rp.t)} · ${rp.phase()}`;
@@ -828,6 +895,60 @@
     q("depth").onchange = rebuild; q("top").onchange = rebuild;
     if (q("base")) q("base").onchange = () => { if (rp) { rp.setBase(q("base").value); render(); } };
     window.addEventListener("resize", render);
+    // Zoom to a row spacing, keeping the row at `ay` (a y on the canvas; default: the middle of the pane) where it is
+    const zoomTo = (row, ay) => {
+      const b = rp && rp.band;
+      if (!b) return;
+      row = Math.min(Math.max(row, baseRow), Math.max(MAX_ROW, baseRow));
+      if (ay == null) ay = b.top + b.h / 2;
+      const at = (ay - b.top + b.sy - b.pad) / b.rowH;
+      view.rowH = row <= baseRow * 1.001 ? null : row;
+      view.y = Math.max(0, 10 - row / 2) + at * row - (ay - b.top);
+      tip.style.display = "none";
+      render();
+    };
+    const inBand = e => {   // the pointer's y on the canvas when it's over the tree's pane, else null
+      const b = rp && rp.band;
+      if (!b) return null;
+      const y = (e.clientY - canvas.getBoundingClientRect().top) / k;
+      return y >= b.top - 6 && y <= b.top + b.h + 2 ? y : null;
+    };
+    if (q("zoom-in")) {
+      q("zoom-in").onclick = () => rp && zoomTo(rp.rowH * 1.5);
+      q("zoom-out").onclick = () => rp && zoomTo(rp.rowH / 1.5);
+      q("zoom-fit").onclick = () => { view.rowH = null; view.y = 0; render(); };
+    }
+    // Ctrl (or Cmd, or a trackpad pinch) + wheel zooms around the pointer. A plain wheel scrolls the tree while it
+    // has somewhere to go, and the page otherwise.
+    canvas.addEventListener("wheel", e => {
+      const y = inBand(e);
+      if (y === null) return;
+      const b = rp.band, d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? b.h : 1);
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomTo(b.rowH * Math.exp(-d * 0.0025), y); return; }
+      const to = Math.max(0, Math.min(b.sy + d / k, b.full - b.h));
+      if (Math.abs(to - b.sy) < 0.5) return;
+      e.preventDefault();
+      view.y = to; tip.style.display = "none"; render();
+    }, { passive: false });
+    canvas.addEventListener("dblclick", e => {   // zoom in on that spot (with Shift: out)
+      const y = inBand(e);
+      if (y !== null) zoomTo(rp.band.rowH * (e.shiftKey ? 1 / 1.8 : 1.8), y);
+    });
+    let drag = null;   // dragging the tree up and down
+    canvas.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || inBand(e) === null || rp.band.full <= rp.band.h + 1) return;
+      drag = { id: e.pointerId, y0: e.clientY, sy: rp.band.sy, moved: false };
+    });
+    canvas.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dy = e.clientY - drag.y0;
+      if (!drag.moved && Math.abs(dy) < 4) return;
+      if (!drag.moved) { drag.moved = true; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing"; tip.style.display = "none"; }
+      view.y = drag.sy - dy / k; render();
+    });
+    const endDrag = () => { drag = null; canvas.style.cursor = ""; };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
     canvas.addEventListener("click", e => {
       if (!rp) return;
       const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k, tl = rp.timeline;
@@ -841,8 +962,11 @@
     });
     canvas.addEventListener("mousemove", e => {
       if (!rp) return;
+      if (drag && drag.moved) return;
       const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k;
-      const h = (rp.hit || []).find(h => (h.x - x) ** 2 + (h.y - y) ** 2 <= (h.r + 3 / k) ** 2);
+      const over = inBand(e) !== null;   // (nodes scrolled out of the pane aren't there to point at)
+      canvas.style.cursor = over && rp.band.full > rp.band.h + 1 ? "grab" : "";
+      const h = over ? (rp.hit || []).find(h => (h.x - x) ** 2 + (h.y - y) ** 2 <= (h.r + 3 / k) ** 2) : null;
       // the tooltip stays inside the tree's panel (which clips it): to the left of the cursor near the right edge,
       // above it near the bottom
       const showTip = text => {
@@ -959,8 +1083,8 @@
         g = new Replay(d2, rp.ev && a < rp.ev.start ? rp.baseMode : (q("base") ? q("base").value : "start"));
         g.build(parseInt(q("depth").value), parseInt(q("top").value), nbrsMode());
       }
-      const keepRowH = rp.rowH;
-      g.rowH = 20;   // GIFs always use full spacing, whatever the on-screen Size setting
+      const keep = [g.rowH, g.bandH, g.scrollY];
+      g.rowH = 20; g.bandH = null; g.scrollY = 0;   // GIFs always show the whole tree at full spacing, whatever is on screen
       const W = 1200, { H } = g.size(W);
       const off = document.createElement("canvas"); off.width = W; off.height = H;
       const ctx = off.getContext("2d", { willReadFrequently: true });
@@ -974,7 +1098,7 @@
         if (i % 10 === 0) gs.textContent = `Rendering frames ${i}/${nFrames}…`;
       });
       rp.seek(data.start); rp.seek(keepT);
-      rp.rowH = keepRowH;
+      [g.rowH, g.bandH, g.scrollY] = keep;
       gif.on("progress", p => gs.textContent = `Encoding GIF ${Math.round(p * 100)}%…`);
       return new Promise(res => { gif.on("finished", res); gif.render(); });
     };

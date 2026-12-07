@@ -101,6 +101,10 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 }
 .rp-wrap { position: relative; overflow-x: auto; }
 .rp-wrap canvas { display: block; cursor: default; }
+.rp-zoombar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin: 6px 0 4px; font-size: 12px; min-height: 28px; }
+.rp-zoombar span { flex: 1; text-align: right; margin-right: 6px; }
+.rp-zoombar button { padding: 2px 10px; min-width: 30px; }
+.rp-zoombar button:disabled { opacity: .45; cursor: default; border-color: var(--border); }
 .rp-tip { position: absolute; display: none; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--text); color: var(--panel); font-size: 12px; line-height: 1.35; padding: 6px 8px; border-radius: 6px; z-index: 5; max-width: 400px; }
 .rp-slider { width: 100%; margin: 8px 0 4px; }
 [hidden] { display: none !important; }   /* (also on elements whose class sets a display) */
