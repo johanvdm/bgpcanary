@@ -590,7 +590,7 @@
         // which names stay when there isn't room for all (declutter): you and your upstreams, then what changed,
         // then the branches carrying the most
         const changed = st === "lost" || st === "degraded" || st === "partial" || st === "new";
-        labels.push({ x: x + r + 5, y, two: n.children.length > 0, label, segs,
+        labels.push({ x: x + r + 5, y, two: n.children.length > 0, label, segs, hit: this.hit[this.hit.length - 1],
                       font: (n.level <= 1 || n.xg ? "600 " : "") + "12px system-ui, sans-serif",
                       col: st === "idle" || st === "lost" || soft(st) ? th.muted : th.text,
                       pri: (n.level === 0 ? 4e9 : n.level === 1 ? 2e9 : 0) + (changed ? 1e9 : 0) + Math.max(c, b) + (st === "never" ? 0.5 : 0) });
@@ -611,6 +611,7 @@
         const way = opts.declutter ? ways.find(w => clear(w.box)) : ways[0];
         if (!way) { this.hiddenLabels++; continue; }
         placed.push(way.box);
+        l.hit.box = way.box;   // (its name can be pointed at and clicked like its node)
         ctx.font = l.font; ctx.fillStyle = l.col; ctx.fillText(l.label, l.x, way.ny);
         ctx.font = "11px system-ui, sans-serif";
         let cx = way.cx;
@@ -907,6 +908,15 @@
       tip.style.display = "none";
       render();
     };
+    // The node under the pointer: its dot or its name
+    const nodeAt = e => {
+      if (inBand(e) === null) return null;
+      const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k, hs = rp.hit || [];
+      return hs.find(h => (h.x - x) ** 2 + (h.y - y) ** 2 <= (h.r + 3 / k) ** 2)
+        || hs.find(h => h.box && x >= h.box[0] && x <= h.box[2] && y >= h.box[1] && y <= h.box[3]) || null;
+    };
+    // ...and its AS number when it's a network (not "+8 more", an exchange or a folded group): a click opens it on PeeringDB
+    const asnOf = h => (h && !h.n.others && !h.n.folded && !h.n.xg && typeof h.n.asn === "number" ? h.n.asn : null);
     const inBand = e => {   // the pointer's y on the canvas when it's over the tree's pane, else null
       const b = rp && rp.band;
       if (!b) return null;
@@ -932,10 +942,12 @@
     }, { passive: false });
     canvas.addEventListener("dblclick", e => {   // zoom in on that spot (with Shift: out)
       const y = inBand(e);
-      if (y !== null) zoomTo(rp.band.rowH * (e.shiftKey ? 1 / 1.8 : 1.8), y);
+      if (y !== null && asnOf(nodeAt(e)) === null) zoomTo(rp.band.rowH * (e.shiftKey ? 1 / 1.8 : 1.8), y);
     });
     let drag = null;   // dragging the tree up and down
+    let down = null;   // where the button went down (a click that ends a drag isn't a click on a network)
     canvas.addEventListener("pointerdown", e => {
+      down = [e.clientX, e.clientY];
       if (e.button !== 0 || inBand(e) === null || rp.band.full <= rp.band.h + 1) return;
       drag = { id: e.pointerId, y0: e.clientY, sy: rp.band.sy, moved: false };
     });
@@ -951,6 +963,8 @@
     canvas.addEventListener("pointercancel", endDrag);
     canvas.addEventListener("click", e => {
       if (!rp) return;
+      const asn = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 ? null : asnOf(nodeAt(e));
+      if (asn !== null) { window.open(`https://www.peeringdb.com/asn/${asn}`, "_blank", "noopener"); return; }
       const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k, tl = rp.timeline;
       if (tl && y >= tl.ty - (rp.marks.length ? 28 : 8) && y <= tl.ty + tl.th2 + 6) {   // (pins stand above the strip)
         const per = (data.end - data.start) / (tl.tx1 - tl.tx0), t = data.start + (x - tl.tx0) * per;
@@ -964,9 +978,8 @@
       if (!rp) return;
       if (drag && drag.moved) return;
       const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k;
-      const over = inBand(e) !== null;   // (nodes scrolled out of the pane aren't there to point at)
-      canvas.style.cursor = over && rp.band.full > rp.band.h + 1 ? "grab" : "";
-      const h = over ? (rp.hit || []).find(h => (h.x - x) ** 2 + (h.y - y) ** 2 <= (h.r + 3 / k) ** 2) : null;
+      const h = nodeAt(e);   // (nodes scrolled out of the pane aren't there to point at)
+      canvas.style.cursor = asnOf(h) !== null ? "pointer" : inBand(e) !== null && rp.band.full > rp.band.h + 1 ? "grab" : "";
       // the tooltip stays inside the tree's panel (which clips it): to the left of the cursor near the right edge,
       // above it near the bottom
       const showTip = text => {
@@ -1030,9 +1043,10 @@
         : kind === "never" ? `\nRIS sees no route from it to you at all, through AS${of} or any other way.${verdict}`
         : pin && !h.c && !h.b ? (peak ? `\nNot carrying you now (carried up to ${peak} peers earlier in this window)`
                                       : "\nCarried none of your paths in this window") : "";
-      showTip(h.per
+      showTip((h.per
         ? `${nm}${role}\n` + h.per.map((v, p) => `${data.prefixes[p]}: ${v ? v + " peers" : "MISSING on this branch"}`).join("\n")
-        : `${nm}${role}\nAt selected time: ${h.c} peers · ${ref}: ${h.b}${moved}${never}`);
+        : `${nm}${role}\nAt selected time: ${h.c} peers · ${ref}: ${h.b}${moved}${never}`)
+        + (asnOf(h) !== null ? "\nClick: open it on PeeringDB" : ""));
     });
     canvas.addEventListener("mouseleave", () => tip.style.display = "none");
     if (q("play")) q("play").onclick = () => {

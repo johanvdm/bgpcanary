@@ -11,6 +11,7 @@ anything, and major releases may need you to read the notes before upgrading.
   - **Ctrl + scroll** over the tree zooms in and out around the pointer (so does a pinch on a trackpad), as do the **− / +** buttons above it; a double-click zooms in on a spot, and *Whole tree* goes back;
   - zoomed in, the tree scrolls inside its own pane: scroll or drag it, and a thin bar on the right shows where in the tree you are. Your AS and the upstream whose branches you're looking at stay in the pane while any of their rows are, so it's clear whose they are;
   - zooming spreads the rows only. The columns keep their width, so every layer stays in view while you follow a branch outward.
+- **Click a network in the connectivity tree to open it on PeeringDB.** Its node or its name: the page for that AS number opens in a new tab. Pointing at a name now shows the same details as pointing at its node.
 
 ### Changed
 - **"Fit to screen" no longer shrinks the tree's text, and names no longer sit on top of each other.** With many branches it scaled the text down to 60% and packed the rows tighter than a name is high, so names overlapped. The text now stays at full size. A name with no room is left out, the line above the tree says how many are, and zooming in brings them back; its node is still there to point at. Your upstreams keep their names first, then the branches that changed, then those carrying the most. Exported GIFs and the pictures in alerts and PDFs are as before: the whole tree at full spacing.
