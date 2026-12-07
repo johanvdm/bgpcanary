@@ -431,3 +431,24 @@ def test_the_strip_under_a_tree_shades_every_warning_and_critical_event(scene, a
     assert ids == [9006, 9001, 9003]   # oldest first: one of this prefix, one that names none, one more of this prefix
     other = admin_client.get("/api/replay", params={"prefix": P2, "start": T0 - 3600, "end": T0 + 3600}).json()
     assert [e["id"] for e in other["events"]] == [9001]   # (an event without a prefix belongs on every prefix's strip)
+
+
+def test_the_tree_is_told_each_exchanges_peeringdb_id(web, monkeypatch):
+    """A click on an exchange in the tree opens its page on PeeringDB (replay.js), so the tree's data names each
+    exchange's id there. Private peering isn't on PeeringDB and has none; neither has an exchange that none of the
+    paths shown come through."""
+    peering, you = web.svc.peering, web.cfg.asn
+
+    def tree_data():   # one path through your peer AS64498, one through your upstream AS64496
+        return asyncio.run(web.upstream_neighbors({"paths": [f"64510 64498 {you}", f"64510 64496 {you}"], "names": {}, "prefix": P1}))
+    d = tree_data()
+    assert d["exchanges"] == {"64498": "Private peering"} and d["exchange_ids"] == {}
+    monkeypatch.setattr(peering, "data", {"asn": you, "ixes": [
+        {"id": 31, "name": "Metro-IX North", "members": [64498, you]}, {"id": 32, "name": "Metro-IX South", "members": [64511]}]})
+    peering._index()
+    try:
+        d = tree_data()
+        assert d["exchanges"] == {"64498": "Metro-IX North"} and d["exchange_ids"] == {"Metro-IX North": 31}
+    finally:
+        monkeypatch.undo()
+        peering._index()

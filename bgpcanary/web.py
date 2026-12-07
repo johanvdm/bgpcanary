@@ -1192,7 +1192,8 @@ async def upstream_neighbors(data):
     """Attach each direct upstream's own neighbours (its transits/peers, i.e. ASes seen to its left in the
     global table, from RIPEstat asn-neighbours) so the tree can show who is NOT carrying our prefix.
     Upstreams = configured expected upstreams + any AS seen adjacent to our origin in the window, except peers:
-    those go under the tree's "Exchanges" branch instead (data["exchanges"]: peer -> exchange)."""
+    those go under the tree's "Exchanges" branch instead (data["exchanges"]: peer -> exchange;
+    data["exchange_ids"]: exchange -> its PeeringDB id)."""
     ups, exchanges = set(cfg.expected_upstreams), {}
     for p in data["paths"]:
         a = [int(x) for x in p.split()]
@@ -1203,6 +1204,9 @@ async def upstream_neighbors(data):
             else:
                 ups.add(a[-2])
     data["exchanges"] = exchanges
+    # each of those exchanges' PeeringDB id, for the tree's link to its page there (private peering has none)
+    data["exchange_ids"] = {ix["name"]: ix["id"] for ix in svc.peering.exchanges()
+                            if ix.get("id") and ix["name"] in exchanges.values()}
     nbrs = await tree.upstream_neighbors(svc.sourceapp, sorted(ups))
     out = {str(u): [{"asn": a, "power": pw} for a, pw in nbrs.get(u, []) if a != cfg.asn] for u in sorted(ups)}
     # neighbours an upstream had in the last month and no longer has at all: "no longer peered" on the tree

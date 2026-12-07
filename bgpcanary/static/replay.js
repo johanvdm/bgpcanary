@@ -915,8 +915,19 @@
       return hs.find(h => (h.x - x) ** 2 + (h.y - y) ** 2 <= (h.r + 3 / k) ** 2)
         || hs.find(h => h.box && x >= h.box[0] && x <= h.box[2] && y >= h.box[1] && y <= h.box[3]) || null;
     };
-    // ...and its AS number when it's a network (not "+8 more", an exchange or a folded group): a click opens it on PeeringDB
-    const asnOf = h => (h && !h.n.others && !h.n.folded && !h.n.xg && typeof h.n.asn === "number" ? h.n.asn : null);
+    // ...and what a click on it opens on PeeringDB, as [address, what the tooltip says]: a network's page, an
+    // exchange's, or for the "Exchanges" branch your own network's, which lists them. Nothing for "+8 more", a folded
+    // group or private peering.
+    const PDB = "https://www.peeringdb.com/";
+    const linkOf = h => {
+      if (!h || h.n.others || h.n.folded) return null;
+      if (h.n.xg === "all") return [`${PDB}asn/${data.asn}`, "open your network on PeeringDB, which lists your exchanges"];
+      if (h.n.xg) {
+        const id = (data.exchange_ids || {})[h.n.xg];
+        return Number.isInteger(id) ? [`${PDB}ix/${id}`, "open this exchange on PeeringDB"] : null;
+      }
+      return Number.isInteger(h.n.asn) ? [`${PDB}asn/${h.n.asn}`, "open it on PeeringDB"] : null;
+    };
     const inBand = e => {   // the pointer's y on the canvas when it's over the tree's pane, else null
       const b = rp && rp.band;
       if (!b) return null;
@@ -942,7 +953,7 @@
     }, { passive: false });
     canvas.addEventListener("dblclick", e => {   // zoom in on that spot (with Shift: out)
       const y = inBand(e);
-      if (y !== null && asnOf(nodeAt(e)) === null) zoomTo(rp.band.rowH * (e.shiftKey ? 1 / 1.8 : 1.8), y);
+      if (y !== null && !linkOf(nodeAt(e))) zoomTo(rp.band.rowH * (e.shiftKey ? 1 / 1.8 : 1.8), y);
     });
     let drag = null;   // dragging the tree up and down
     let down = null;   // where the button went down (a click that ends a drag isn't a click on a network)
@@ -963,8 +974,8 @@
     canvas.addEventListener("pointercancel", endDrag);
     canvas.addEventListener("click", e => {
       if (!rp) return;
-      const asn = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 ? null : asnOf(nodeAt(e));
-      if (asn !== null) { window.open(`https://www.peeringdb.com/asn/${asn}`, "_blank", "noopener"); return; }
+      const link = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 ? null : linkOf(nodeAt(e));
+      if (link) { window.open(link[0], "_blank", "noopener"); return; }
       const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k, tl = rp.timeline;
       if (tl && y >= tl.ty - (rp.marks.length ? 28 : 8) && y <= tl.ty + tl.th2 + 6) {   // (pins stand above the strip)
         const per = (data.end - data.start) / (tl.tx1 - tl.tx0), t = data.start + (x - tl.tx0) * per;
@@ -979,7 +990,7 @@
       if (drag && drag.moved) return;
       const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k;
       const h = nodeAt(e);   // (nodes scrolled out of the pane aren't there to point at)
-      canvas.style.cursor = asnOf(h) !== null ? "pointer" : inBand(e) !== null && rp.band.full > rp.band.h + 1 ? "grab" : "";
+      canvas.style.cursor = linkOf(h) ? "pointer" : inBand(e) !== null && rp.band.full > rp.band.h + 1 ? "grab" : "";
       // the tooltip stays inside the tree's panel (which clips it): to the left of the cursor near the right edge,
       // above it near the bottom
       const showTip = text => {
@@ -1046,7 +1057,7 @@
       showTip((h.per
         ? `${nm}${role}\n` + h.per.map((v, p) => `${data.prefixes[p]}: ${v ? v + " peers" : "MISSING on this branch"}`).join("\n")
         : `${nm}${role}\nAt selected time: ${h.c} peers · ${ref}: ${h.b}${moved}${never}`)
-        + (asnOf(h) !== null ? "\nClick: open it on PeeringDB" : ""));
+        + (linkOf(h) ? `\nClick: ${linkOf(h)[1]}` : ""));
     });
     canvas.addEventListener("mouseleave", () => tip.style.display = "none");
     if (q("play")) q("play").onclick = () => {
