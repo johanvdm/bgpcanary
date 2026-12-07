@@ -15,6 +15,7 @@ anything, and major releases may need you to read the notes before upgrading.
 
 ### Changed
 - **"Fit to screen" no longer shrinks the tree's text, and names no longer sit on top of each other.** With many branches it scaled the text down to 60% and packed the rows tighter than a name is high, so names overlapped. The text now stays at full size. A name with no room is left out, the line above the tree says how many are, and zooming in brings them back; its node is still there to point at. Your upstreams keep their names first, then the branches that changed, then those carrying the most. Exported GIFs and the pictures in alerts and PDFs are as before: the whole tree at full spacing.
+- **In the connectivity tree, a branch's count is readable where its own branches fan out.** A network with branches had its count under its line, in the middle of the strands leaving it, where it often couldn't be read. The count now follows the name on one line just above, as it does for a network without branches, and every name and count is outlined in the background colour, so a strand passing behind doesn't cut through the letters. Exported GIFs are drawn the same way; the pictures in alerts and PDFs keep the count under the name.
 
 ## [1.7.12] - 2026-12-05
 

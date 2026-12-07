@@ -595,27 +595,28 @@
                       col: st === "idle" || st === "lost" || soft(st) ? th.muted : th.text,
                       pri: (n.level === 0 ? 4e9 : n.level === 1 ? 2e9 : 0) + (changed ? 1e9 : 0) + Math.max(c, b) + (st === "never" ? 0.5 : 0) });
       }
-      // The names. A branch with children has its name above its line and its count below; a leaf has both on its
-      // line. On the page (opts.declutter) a name that would sit on one already placed moves onto one line, or is
-      // left out: its node is still there to point at, and zooming in makes room for it.
+      // The names, each followed by its count on the same line: a leaf's on its line, a branch's just above its
+      // line, clear of where its own branches fan out (under the line, the count sat in the middle of them). On the
+      // page (opts.declutter) a name that would sit on one already placed is left out: its node is still there to
+      // point at, and zooming in makes room for it.
       const placed = [];
       const clear = bx => !placed.some(p => bx[0] < p[2] && bx[2] > p[0] && bx[1] < p[3] && bx[3] > p[1]);
       if (opts.declutter) labels.sort((a, b) => b.pri - a.pri);
       this.hiddenLabels = 0;
+      // (text is outlined in the background colour first, so a strand passing behind it doesn't cut through the letters)
+      ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.strokeStyle = th.bg;
+      const write = (t, x, y, colr) => { ctx.strokeText(t, x, y); ctx.fillStyle = colr; ctx.fillText(t, x, y); };
       for (const l of labels) {
         ctx.font = l.font; const lw = ctx.measureText(l.label).width;
         ctx.font = "11px system-ui, sans-serif"; const cw = l.segs.reduce((w, sg) => w + ctx.measureText(sg[0]).width, 0);
-        const line = dy => ({ ny: l.y + dy, cx: l.x + lw + 6, cy: l.y + dy, box: [l.x, l.y + dy - 6.5, l.x + lw + (cw ? 6 + cw : 0), l.y + dy + 6.5] });
-        const ways = !l.two ? [line(0)]
-          : [{ ny: l.y - 7, cx: l.x, cy: l.y + 7, box: [l.x, l.y - 13.5, l.x + Math.max(lw, cw), l.y + (cw ? 13.5 : -0.5)] }, line(-7)];
-        const way = opts.declutter ? ways.find(w => clear(w.box)) : ways[0];
-        if (!way) { this.hiddenLabels++; continue; }
-        placed.push(way.box);
-        l.hit.box = way.box;   // (its name can be pointed at and clicked like its node)
-        ctx.font = l.font; ctx.fillStyle = l.col; ctx.fillText(l.label, l.x, way.ny);
+        const y = l.y - (l.two ? 7 : 0), box = [l.x, y - 6.5, l.x + lw + (cw ? 6 + cw : 0), y + 6.5];
+        if (opts.declutter && !clear(box)) { this.hiddenLabels++; continue; }
+        placed.push(box);
+        l.hit.box = box;   // (its name can be pointed at and clicked like its node)
+        ctx.font = l.font; write(l.label, l.x, y, l.col);
         ctx.font = "11px system-ui, sans-serif";
-        let cx = way.cx;
-        for (const [t, colr] of l.segs) { ctx.fillStyle = colr; ctx.fillText(t, cx, way.cy); cx += ctx.measureText(t).width; }
+        let cx = l.x + lw + 6;
+        for (const [t, colr] of l.segs) { write(t, cx, y, colr); cx += ctx.measureText(t).width; }
       }
       if (full > band + 1) {   // more tree than the pane shows: where in it this is
         const bh = Math.max(24, band * band / full);
